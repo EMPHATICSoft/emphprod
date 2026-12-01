@@ -174,9 +174,9 @@ def run_command(cmd: Sequence[str], dry_run: bool = False, print_cmd: bool = Tru
 
 
 def convert_pnfs_to_xrootd(path: str) -> str:
-    """Translate pnfs ROOT paths to xrootd URIs for worker-node readability."""
+    """Translate pnfs file paths (.root, raw .art, SSD .dat, ...) to xrootd URIs for worker-node readability."""
     prefix = "/pnfs/emphatic/"
-    if path.startswith(prefix) and path.endswith(".root"):
+    if path.startswith(prefix):
         suffix = path[len(prefix):]
         return f"root://fndca1.fnal.gov:1094///pnfs/fnal.gov/usr/emphatic/{suffix}"
     return path

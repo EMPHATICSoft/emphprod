@@ -436,15 +436,16 @@ def submit_reconstruction(args: argparse.Namespace) -> None:
     )
     if args.retry_if_log is not None:
         # keep art's log to look for the retry pattern; a match retries whatever art's exit code (the first attempt
-        # may stop, e.g. no SSD file of the run yet), no match keeps the exit code; the first log is kept as art_try1.log
+        # may stop, e.g. no SSD file of the run yet), no match keeps the exit code; the first log is kept as art_try1.log.
+        # The worker prologue runs with set -eo pipefail and an ERR trap that exits: a failing art must sit behind ||.
         logged = f"{{ {run_art}; }} 2>&1 | tee art.log"
-        first = [f"{logged}; art_rc=${{PIPESTATUS[0]}}"]
+        first = [f"art_rc=0; {logged} || art_rc=${{PIPESTATUS[0]}}"]
         retry = [
             f"if grep -q -E {shlex.quote(args.retry_if_log)} art.log; then",
             f"  echo \"***** art log matches {args.retry_if_log!r} (art exit ${{art_rc}}): copying {' '.join(args.retry_files)} and running art again *****\"",
             *[f"  {line}" for line in fetch_retry],
             f"  mv art.log art_try1.log; rm -f {args.outfile}",
-            f"  {logged}; [[ ${{PIPESTATUS[0]}} == 0 ]] || exit 3",
+            f"  {logged} || exit 3",
             "  echo \"retried (first attempt: art exit ${art_rc})\" > retry.txt",
             "elif [[ ${art_rc} != 0 ]]; then",
             "  exit 3",
