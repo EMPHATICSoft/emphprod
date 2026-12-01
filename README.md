@@ -5,6 +5,8 @@ Tools used for EMPHATIC Production
 
 For documentation on the use and maintenance of the tools in this repository, please visit the [Production wiki](https://github.com/EMPHATICSoft/emphprod/wiki)
 
+Unpacking raw data on the grid (per-job files, the SSD retry, sync quality in the output): [emphgridutils/UNPACKING.md](emphgridutils/UNPACKING.md)
+
 ## Contributing
 
 #### Get a copy of the code
