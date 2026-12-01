@@ -26,16 +26,32 @@ case ${RUN} in
 	2[0-9][0-9][0-9])
 		SUBRUN=$(printf "%04.f" ${2})
 		DATA_DIR='/exp/emph/data/raw/Mar2023/OutputData'
-		SSD_DIR='/exp/emph/data/users/lackey32/unpack1c/ssdMerged'
+		SSD_DIR='/exp/emph/data/users/nknutson/ssdMerged_fix'
 		;;
 esac
+
+# The DAQ files a spill's TRB3 data one subrun early after beamless spills: RawDataUnpacker takes them from the
+# neighbouring subrun files (previousFile/nextFile) when its own don't sync
+pad() { # subrun as in the file names: 4 digits for 2xxx runs
+	n=$(echo "${1}" | sed 's/^0*//')
+	case ${RUN} in
+		2[0-9][0-9][0-9]) printf "%04d" ${n:-0};;
+		*) echo ${n:-0};;
+	esac
+}
+neighbour() { # neighbour <subrun> <offset>: raw file of subrun + offset, or nothing
+	n=$(echo "${1}" | sed 's/^0*//'); n=$(( ${n:-0} + ${2} ))
+	[ ${n} -lt 1 ] && return
+	ls ${DATA_DIR}/emdaq_otsdaq_rootOutput_r${RUN}_s$(pad ${n})_* 2> /dev/null | head -1
+}
 OUTPUT_DIR="${OUTPUT_DIR}/${RUN}"
 if [ ${#} = 2 ]; then
 	[ -z "$(ls ${DATA_DIR}/emdaq_otsdaq_rootOutput_r${RUN}_s${SUBRUN}_*)" ] && { exit 1; }
 	mkdir -p ${OUTPUT_DIR}
 	for file in ${DATA_DIR}/emdaq_otsdaq_rootOutput_r${RUN}_s${SUBRUN}_*; do
 		LOG=$(mktemp "XXXX.log")
-		sed -e "s|fileNames: .*|fileNames: [\"${file}\"]|" -e "s|SSDFilePrefix: .*|SSDFilePrefix: \"${SSD_DIR}/\"|" "${EMPHATIC_SOFT}/RawDataUnpacker/daq2rawdigit_job.fcl" > "${FCL}"
+		PREV=$(neighbour ${SUBRUN} -1); NEXT=$(neighbour ${SUBRUN} 1)
+		sed -e "s|fileNames: .*|fileNames: [\"${file}\"]\n  previousFile: \"${PREV}\"\n  nextFile: \"${NEXT}\"|" -e "s|SSDFilePrefix: .*|SSDFilePrefix: \"${SSD_DIR}/\"|" "${EMPHATIC_SOFT}/RawDataUnpacker/daq2rawdigit_job.fcl" > "${FCL}"
 		nice -n 20 art -c "${FCL}" -o "${OUTPUT_DIR}/emphdata_${TAG}_r${RUN}_s${SUBRUN}.artdaq.root" | tee --append "${LOG}"
 	done
 	SUBRUN=$(printf "%04.f" ${2})
@@ -47,9 +63,10 @@ elif [ ${#} = 1 ]; then
 	for file in ${DATA_DIR}/emdaq_otsdaq_rootOutput_r${RUN}_s*_*; do
 		SUBRUN=${file##*_s}; SUBRUN=${SUBRUN%%_*}
 		LOG=$(mktemp "XXXX.log")
-		sed -e "s|fileNames: .*|fileNames: [\"${file}\"]|" -e "s|SSDFilePrefix: .*|SSDFilePrefix: \"${SSD_DIR}/\"|" "${EMPHATIC_SOFT}/RawDataUnpacker/daq2rawdigit_job.fcl" > "${FCL}"
+		PREV=$(neighbour ${SUBRUN} -1); NEXT=$(neighbour ${SUBRUN} 1)
+		sed -e "s|fileNames: .*|fileNames: [\"${file}\"]\n  previousFile: \"${PREV}\"\n  nextFile: \"${NEXT}\"|" -e "s|SSDFilePrefix: .*|SSDFilePrefix: \"${SSD_DIR}/\"|" "${EMPHATIC_SOFT}/RawDataUnpacker/daq2rawdigit_job.fcl" > "${FCL}"
 		nice -n 20 art -c "${FCL}" -o "${OUTPUT_DIR}/emphdata_${TAG}_r${RUN}_s${SUBRUN}.artdaq.root" | tee --append ${LOG}
-		SUBRUN=$(printf "%04.f" ${2})
+		SUBRUN=$(printf "%04d" $(echo ${SUBRUN} | sed 's/^0*//'))
 		mv "daq2root_${RUN}_${SUBRUN}.root" "${OUTPUT_DIR}/"
 		mv "${LOG}" "${OUTPUT_DIR}/${TAG}_r${RUN}_s${SUBRUN}.${LOG}"
 	done
