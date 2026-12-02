@@ -198,7 +198,7 @@ def build_generator_jobsub_command(
         f"dropbox://{args.generator.resolve()}",
         "-f",
         f"dropbox://{args.template.resolve()}",
-        *basic_jobsub_args(host_out_dir, payload_tarball, test_events=test_events, memory=args.memory, disk=args.disk,site=args.site),
+        *basic_jobsub_args(host_out_dir, payload_tarball, test_events=test_events, site=args.site, memory=args.memory, disk=args.disk, cpu=args.cpu),
         f"file://{wrapper_path}",
     ]
 
@@ -222,7 +222,7 @@ def build_reconstruction_jobsub_command(
         f"dropbox://{args.config.resolve()}",
         "-f",
         f"dropbox://{file_list}",
-        *basic_jobsub_args(host_out_dir, payload_tarball, test_events=test_events,  memory=args.memory, disk=args.disk,site=args.site),
+        *basic_jobsub_args(host_out_dir, payload_tarball, test_events=test_events, site=args.site, memory=args.memory, disk=args.disk, cpu=args.cpu),
         f"file://{wrapper_path}",
     ]
 
@@ -318,7 +318,9 @@ def submit_reconstruction(args: argparse.Namespace) -> None:
     run_command(cmd, dry_run=args.dry_run, print_cmd=not args.print_jobsub)
 
 
-def add_common_groups(parser: argparse.ArgumentParser) -> None:
+def add_common_groups(
+    parser: argparse.ArgumentParser, memory: str = "2GB", disk: str = "10GB"
+) -> None:
     """Attach environment/debug groups shared by both subcommands."""
     environment_args = parser.add_argument_group(
         "Environment options", "Configure local code payload and identity."
@@ -371,6 +373,31 @@ def add_common_groups(parser: argparse.ArgumentParser) -> None:
         ),
     )
 
+    resource_args = parser.add_argument_group(
+        "Resource allocation", "Controls requested resources per job."
+    )
+    resource_args.add_argument(
+        "--memory",
+        default=memory,
+        help=(
+            "How much memory alotted per job."
+        ),
+    )
+    resource_args.add_argument(
+        "--disk",
+        default=disk,
+        help=(
+            "How much disk alotted per job."
+        ),
+    )
+    resource_args.add_argument(
+        "--cpu",
+        default="1",
+        help=(
+            "How much CPU alotted per job."
+        ),
+    )
+
     debugging_args = parser.add_argument_group(
         "Debugging options", "Print extra diagnostics and avoid submission when requested."
     )
@@ -398,10 +425,10 @@ def add_common_groups(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def build_common_parser() -> argparse.ArgumentParser:
+def build_common_parser(memory: str = "2GB", disk: str = "10GB") -> argparse.ArgumentParser:
     """Build a parent parser containing options shared by all subcommands."""
     parser = argparse.ArgumentParser(add_help=False, formatter_class=HelpFormatter)
-    add_common_groups(parser)
+    add_common_groups(parser, memory=memory, disk=disk)
     return parser
 
 
@@ -424,7 +451,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     gen = subparsers.add_parser(
         "gen",
-        parents=[common_parser],
+        parents=[build_common_parser(memory="3GB", disk="3GB")],
         help="Submit generation jobs",
         description="Submit generator jobs that build per-process FHiCL and run art without an input ROOT list.",
         formatter_class=HelpFormatter,
@@ -495,18 +522,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=10,
         help="Number of events written into source.maxEvents in the generated FHiCL",
-    )
-    gen_job.add_argument(
-    "--memory",
-    type=str,
-    default="3GB",
-    help="Memory request to grid node worker",
-    )
-    gen_job.add_argument(
-    "--disk",
-    type=str,
-    default="3GB",
-    help="Disk request to grid node worker",
     )
     gen_job.add_argument(
     "--particle",
