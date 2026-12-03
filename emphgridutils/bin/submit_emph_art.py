@@ -359,7 +359,8 @@ def submit_generator(args: argparse.Namespace) -> None:
             f"${{CONDOR_DIR_INPUT}}/{args.template.name} "
             f"\"{run_expr}\" "
             f"\"{subrun_expr}\" "
-            f"\"{args.nEvts}\" > config_${{PROCESS}}.fcl || exit 2"
+            f"\"{args.nEvts}\" " 
+            f"\"{args.particle}\" > config_${{PROCESS}}.fcl || exit 2"
         ),
         "echo \"***** finished generating template config file *****\"",
         f"if [[ -n ${{EMPH_TEST_EVENTS:-}} ]]; then art -n \"${{EMPH_TEST_EVENTS}}\" -c config_${{PROCESS}}.fcl -o {args.outfile}; else art -c config_${{PROCESS}}.fcl -o {args.outfile}; fi || exit 3",
@@ -484,7 +485,9 @@ def submit_reconstruction(args: argparse.Namespace) -> None:
     run_command(cmd, dry_run=args.dry_run, print_cmd=not args.print_jobsub)
 
 
-def add_common_groups(parser: argparse.ArgumentParser) -> None:
+def add_common_groups(
+    parser: argparse.ArgumentParser, memory: str = "2GB", disk: str = "10GB"
+) -> None:
     """Attach environment/debug groups shared by both subcommands."""
     environment_args = parser.add_argument_group(
         "Environment options", "Configure local code payload and identity."
@@ -542,14 +545,14 @@ def add_common_groups(parser: argparse.ArgumentParser) -> None:
     )
     resource_args.add_argument(
         "--memory",
-        default="2GB",
+        default=memory,
         help=(
             "How much memory alotted per job."
         ),
     )
     resource_args.add_argument(
         "--disk",
-        default="10GB",
+        default=disk,
         help=(
             "How much disk alotted per job."
         ),
@@ -589,10 +592,10 @@ def add_common_groups(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def build_common_parser() -> argparse.ArgumentParser:
+def build_common_parser(memory: str = "2GB", disk: str = "10GB") -> argparse.ArgumentParser:
     """Build a parent parser containing options shared by all subcommands."""
     parser = argparse.ArgumentParser(add_help=False, formatter_class=HelpFormatter)
-    add_common_groups(parser)
+    add_common_groups(parser, memory=memory, disk=disk)
     return parser
 
 
@@ -615,7 +618,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     gen = subparsers.add_parser(
         "gen",
-        parents=[common_parser],
+        parents=[build_common_parser(memory="3GB", disk="3GB")],
         help="Submit generation jobs",
         description="Submit generator jobs that build per-process FHiCL and run art without an input ROOT list.",
         formatter_class=HelpFormatter,
@@ -686,6 +689,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=10,
         help="Number of events written into source.maxEvents in the generated FHiCL",
+    )
+    gen_job.add_argument(
+    "--particle",
+    type=str,
+    default="proton",
+    help="Particle specie to set particle gun in G4",
     )
     gen.set_defaults(handler=submit_generator)
 
