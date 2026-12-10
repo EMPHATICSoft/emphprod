@@ -30,12 +30,15 @@ from submit_emph_art_core import (
     command_to_string,
     convert_pnfs_to_xrootd,
     create_payload_tarball,
+    create_spack_payload_tarball,
     ensure_command_available,
     ensure_output_dir,
     info,
     render_worker_setup,
     run_command,
+    spack_dev_prefix,
     warn,
+    WORKER_IMAGES,
     write_wrapper_script,
 )
 
@@ -109,6 +112,28 @@ def consolidate_debug_modes(args: argparse.Namespace) -> None:
     info("Test mode enabled: using --dry-run and --print-jobsub")
 
 
+def validate_spack_inputs(args: argparse.Namespace) -> None:
+    """Check the Spack options: an optional development area and package prefixes."""
+    if args.spack_dev_area is not None:
+        args.spack_dev_area = args.spack_dev_area.resolve()
+        if not (args.spack_dev_area / "spack" / "setup-env.sh").is_file():
+            raise SubmissionError(
+                f"--spack-dev-area must hold spack/setup-env.sh (the $DEV of the Spack wiki page): {args.spack_dev_area}"
+            )
+    resolved = []
+    for package in args.spack_package:
+        package = package.resolve()
+        if not (package / "lib").is_dir() and not (package / "fcl").is_dir():
+            raise SubmissionError(f"--spack-package must be an install prefix with lib/ or fcl/: {package}")
+        if package.name == "emphaticsoft":
+            raise SubmissionError("Use --spack-dev-area for emphaticsoft itself, not --spack-package")
+        resolved.append(package)
+    names = [p.name for p in resolved]
+    if len(set(names)) != len(names):
+        raise SubmissionError(f"--spack-package directories must have different names: {names}")
+    args.spack_package = resolved
+
+
 def validate_common_inputs(args: argparse.Namespace) -> None:
     """Validate shared prerequisites used by both submission modes."""
     if args.payload_tarball is not None:
@@ -117,6 +142,8 @@ def validate_common_inputs(args: argparse.Namespace) -> None:
             raise SubmissionError(f"Payload tarball does not exist: {args.payload_tarball}")
         if not args.payload_tarball.is_file():
             raise SubmissionError(f"Payload tarball is not a file: {args.payload_tarball}")
+    elif args.build_system == "spack":
+        validate_spack_inputs(args)
     else:
         args.code_dir = args.code_dir.resolve()
         args.build_dir = args.build_dir.resolve()
@@ -277,7 +304,18 @@ def resolve_payload_tarball(args: argparse.Namespace, staging_dir: Path) -> Path
         info(f"Using existing payload tarball: {args.payload_tarball}")
         return args.payload_tarball
 
-    payload_tarball = create_payload_tarball(staging_dir, args.code_dir, args.build_dir)
+    if args.build_system == "spack":
+        dev_prefix = None
+        if args.spack_dev_area is not None:
+            dev_prefix = spack_dev_prefix(args.spack_dev_area, args.spack_dev_env)
+            info(f"emphaticsoft from development area: {dev_prefix}")
+        else:
+            info(f"emphaticsoft from the release: {args.spack_env}")
+        payload_tarball = create_spack_payload_tarball(
+            staging_dir, args.spack_env, dev_prefix, args.spack_package
+        )
+    else:
+        payload_tarball = create_payload_tarball(staging_dir, args.code_dir, args.build_dir)
     info(f"Created payload tarball: {payload_tarball}")
     return payload_tarball
 
@@ -299,7 +337,7 @@ def build_generator_jobsub_command(
         f"dropbox://{args.generator.resolve()}",
         "-f",
         f"dropbox://{args.template.resolve()}",
-        *basic_jobsub_args(host_out_dir, payload_tarball, test_events=test_events, site=args.site, memory=args.memory, disk=args.disk, cpu=args.cpu),
+        *basic_jobsub_args(host_out_dir, payload_tarball, test_events=test_events, site=args.site, memory=args.memory, disk=args.disk, cpu=args.cpu, image=WORKER_IMAGES[args.build_system]),
         f"file://{wrapper_path}",
     ]
 
@@ -329,7 +367,7 @@ def build_reconstruction_jobsub_command(
         "-f",
         f"dropbox://{file_list}",
         *extra,
-        *basic_jobsub_args(host_out_dir, payload_tarball, test_events=test_events, site=args.site, memory=args.memory, disk=args.disk, cpu=args.cpu),
+        *basic_jobsub_args(host_out_dir, payload_tarball, test_events=test_events, site=args.site, memory=args.memory, disk=args.disk, cpu=args.cpu, image=WORKER_IMAGES[args.build_system]),
         f"file://{wrapper_path}",
     ]
 
@@ -346,7 +384,7 @@ def submit_generator(args: argparse.Namespace) -> None:
     staging_dir = create_local_staging_dir("gen")
     payload_tarball = resolve_payload_tarball(args, staging_dir)
     wrapper_path = stage_local_file(staging_dir, args.wrapper)
-    prologue = render_worker_setup(WrapperContext())
+    prologue = render_worker_setup(WrapperContext(build_system=args.build_system))
     run_expr = str(args.run_number)
     subrun_expr = f"$((PROCESS + {args.first_subrun}))"
     if args.subruns_per_run is not None:
@@ -427,7 +465,7 @@ def submit_reconstruction(args: argparse.Namespace) -> None:
             config_arg = "job_config.fcl"
 
     wrapper_path = stage_local_file(staging_dir, args.wrapper)
-    prologue = render_worker_setup(WrapperContext())
+    prologue = render_worker_setup(WrapperContext(build_system=args.build_system))
     # Worker-node actions after setup: pick job-specific input, copy --extra-file inputs into the job
     # directory (art's working directory, so FHiCL can name them by relative path), then run art.
     run_art = (
@@ -521,6 +559,41 @@ def add_common_groups(parser: argparse.ArgumentParser) -> None:
         ),
     )
     environment_args.add_argument("--user", default=os.environ.get("USER"))
+
+    spack_args = parser.add_argument_group(
+        "Spack options",
+        "Run with the Spack build on AlmaLinux 9 (fnal-wn-el9) instead of UPS on SL7.",
+    )
+    spack_args.add_argument(
+        "--build-system",
+        choices=["ups", "spack"],
+        default="ups",
+        help="ups: --code-dir/--build-dir from an mrb area. spack: the CVMFS release, plus the options below.",
+    )
+    spack_args.add_argument(
+        "--spack-env",
+        default="emphaticsoft-env",
+        help="Release environment in " + "/cvmfs/emphatic.opensciencegrid.org/spack/v1.1.1 that the job sets up.",
+    )
+    spack_args.add_argument(
+        "--spack-dev-area",
+        type=Path,
+        default=None,
+        help="Spack development area ($DEV, holding spack/setup-env.sh). Its emphaticsoft install goes "
+        "in the payload and is used in front of the release. Omit to run the release as installed.",
+    )
+    spack_args.add_argument(
+        "--spack-dev-env",
+        default="local_emphaticsoft-env",
+        help="Environment in --spack-dev-area where emphaticsoft is installed.",
+    )
+    spack_args.add_argument(
+        "--spack-package",
+        type=Path,
+        action="append",
+        default=[],
+        help="Install prefix of your own package (with lib/ and/or fcl/), used in front of the release. Repeatable.",
+    )
 
     site_args = parser.add_argument_group(
         "Site selection", "Control where jobs run in the grid."
@@ -836,7 +909,10 @@ def main() -> int:
             "copy only datasets you want to keep into persistent."
         )
 
-    if args.payload_tarball is None:
+    if args.build_system == "ups" and (args.spack_dev_area or args.spack_package):
+        parser.error("--spack-dev-area and --spack-package need --build-system spack")
+
+    if args.payload_tarball is None and args.build_system == "ups":
         if args.code_dir is None:
             code_dir_env = os.environ.get(CODE_DIR_ENV)
             if not code_dir_env:
