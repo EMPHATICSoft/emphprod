@@ -1,0 +1,127 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+die() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
+log() {
+  echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"
+}
+
+safe_source() {
+  local script_path=$1
+  local label=$2
+  shift 2
+  local rc=0
+
+  log "Sourcing ${label} from ${script_path}"
+  # Some setup scripts rely on unset vars or return non-zero for non-fatal checks.
+  # Temporarily relax -e/-u while sourcing, then restore strict mode.
+  set +eu
+  source "${script_path}" "$@"
+  rc=$?
+  set -eu
+  if [[ ${rc} -ne 0 ]]; then
+    log "${label} returned non-zero (${rc}); continuing with post-setup validation"
+  else
+    log "Finished ${label}"
+  fi
+}
+
+require_env() {
+  local var_name=$1
+  [[ -n ${!var_name:-} ]] || die "Required environment variable is missing: ${var_name}"
+}
+
+on_error() {
+  local rc=$?
+  echo "ERROR: command failed at line $1 (exit code ${rc})" >&2
+  echo "PWD=$(pwd)" >&2
+  echo "PATH=${PATH}" >&2
+  type -a art >&2 || true
+
+  # Ensure stage-out has a concrete source path even on early setup failures.
+  if [[ -n ${CONDOR_DIR___OUTPUT_TAG__:-} && -n ${PROCESS:-} ]]; then
+    local job_output_dir="${CONDOR_DIR___OUTPUT_TAG__}/job_${PROCESS}"
+    mkdir -p "${job_output_dir}" || true
+    {
+      echo "wrapper_failed=1"
+      echo "exit_code=${rc}"
+      echo "line=$1"
+      echo "timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    } > "${job_output_dir}/wrapper_failure.txt" || true
+  fi
+
+  exit ${rc}
+}
+trap 'on_error ${LINENO}' ERR
+
+# Spack worker setup (AlmaLinux 9, fnal-wn-el9).
+#
+# The payload holds:
+#   payload/emph_env.sh      the release environment, written on the submit host
+#                            (spack env activate --sh + spack load --sh); /cvmfs paths only
+#   payload/pkgs/<name>/     install prefixes that go in front of the release:
+#                            emphaticsoft from a development area, user packages
+#
+# Spack links with DT_RPATH. A development build's RPATH names the user's
+# /exp/emph/app area, which does not exist here, so the loader falls through
+# to LD_LIBRARY_PATH, where the payload comes first.
+
+require_env INPUT_TAR_DIR_LOCAL
+require_env CONDOR_DIR___OUTPUT_TAG__
+require_env CONDOR_DIR_INPUT
+require_env PROCESS
+
+job_output_dir="${CONDOR_DIR___OUTPUT_TAG__}/job_${PROCESS}"
+mkdir -p "${job_output_dir}"
+log "Prepared output directory: ${job_output_dir}"
+
+payload_dir="${INPUT_TAR_DIR_LOCAL}/payload"
+[[ -f ${payload_dir}/emph_env.sh ]] || die "Missing ${payload_dir}/emph_env.sh. Was the payload made with --build-system spack?"
+
+# The release is built for x86_64_v3, which needs AVX2.
+grep -qw avx2 /proc/cpuinfo || die "This worker's CPU has no AVX2; the Spack release needs x86_64_v3. Host: $(hostname)"
+
+for repo in emphatic.opensciencegrid.org larsoft.opensciencegrid.org; do
+  [[ -d /cvmfs/${repo}/ ]] || die "CVMFS repository not available on this worker: /cvmfs/${repo}"
+done
+
+export USER=${USER:-$(id -un 2>/dev/null || echo gridjob)}
+export SPACK_DISABLE_LOCAL_CONFIG=1
+export SPACK_USER_CONFIG_PATH="${_CONDOR_SCRATCH_DIR:-${TMPDIR:-/tmp}}/.spack-user"
+export SPACK_USER_CACHE_PATH="${_CONDOR_SCRATCH_DIR:-${TMPDIR:-/tmp}}/.spack-cache"
+
+safe_source "${payload_dir}/emph_env.sh" "emph_env.sh (release environment)"
+
+prepend_package() {
+  local pkg=$1
+  [[ -d ${pkg}/lib ]] && {
+    export LD_LIBRARY_PATH="${pkg}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+    export CET_PLUGIN_PATH="${pkg}/lib${CET_PLUGIN_PATH:+:${CET_PLUGIN_PATH}}"
+    export ROOT_LIBRARY_PATH="${pkg}/lib${ROOT_LIBRARY_PATH:+:${ROOT_LIBRARY_PATH}}"
+  }
+  [[ -d ${pkg}/fcl ]] && export FHICL_FILE_PATH="${pkg}/fcl${FHICL_FILE_PATH:+:${FHICL_FILE_PATH}}"
+  [[ -d ${pkg}/include ]] && export ROOT_INCLUDE_PATH="${pkg}/include${ROOT_INCLUDE_PATH:+:${ROOT_INCLUDE_PATH}}"
+  [[ -d ${pkg}/bin ]] && export PATH="${pkg}/bin:${PATH}"
+  log "Using package from payload: ${pkg}"
+}
+
+if [[ -d ${payload_dir}/pkgs ]]; then
+  for pkg in "${payload_dir}"/pkgs/*/; do
+    [[ -d ${pkg} ]] && prepend_package "${pkg%/}"
+  done
+fi
+if [[ -d ${payload_dir}/pkgs/emphaticsoft/source ]]; then
+  export CETPKG_SOURCE="${payload_dir}/pkgs/emphaticsoft/source"
+fi
+log "CETPKG_SOURCE=${CETPKG_SOURCE:-unset}"
+
+command -v art >/dev/null 2>&1 || die "'art' not found after the Spack setup. Check emph_env.sh in the payload."
+log "art found at: $(command -v art) ($(art --version 2>&1 | tail -1))"
+
+cd "${CONDOR_DIR___OUTPUT_TAG__}"
+cd "job_${PROCESS}"
+log "Running in output directory: $(pwd)"
