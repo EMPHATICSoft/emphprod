@@ -83,12 +83,18 @@ run in one file). Elsewhere the retry never happens and the jobs copy what they 
 - **Per job in `art.log`:** the `Sync status` line (flags, data lost or not), `Coverage`, `EventSync:`, and art's
   exit status.
 
+## Production-size batches: `grid_unpack/unpack.sh`
+
+`emphproduction/scripts/grid_unpack/unpack.sh` runs this route for a whole production: it writes the per-job lists from
+a subrun list, stages the inputs to PNFS, submits, monitors (sync-flag tallies, alarms), and collects the art and
+daq2root files into the production layout `<dest>/<run>/`. See its [README](../emphproduction/scripts/grid_unpack/README.md).
+
 ## Unpacking without the grid: `batch_unpack.sh`
 
 `emphproduction/scripts/batch_unpack.sh RUN [SUBRUN]` reads `/exp` directly, one subrun after another, with no per-job
 lists and no SSD-from-run retry. Locations come from the environment:
 - `SSD_DIR`: the merged SSD files (`Run<RUN>_<SUBRUN>.dat`); `{RUN}` is replaced by the run number for per-run folders.
-  Required for Phase 1c; Phase 1b defaults to `/exp/emph/data/production/prod5/ssdMerged/{RUN}`.
+  Default (both phases): `/exp/emph/data/production/prod7.04/ssdMerged/{RUN}`, merged with the fixed `SSD_FERMerger`.
 - `RAW_DIR`: the raw files (defaults: the June2022 / Mar2023 `OutputData` folders).
 - `OUTPUT_DIR`, `EMPHATIC_SOFT`, `TAG`: output folder, emphaticsoft checkout, tag in the output names.
 ```
