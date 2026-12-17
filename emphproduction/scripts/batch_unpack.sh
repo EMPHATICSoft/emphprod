@@ -14,7 +14,7 @@ TAG=${TAG:=$(cd "${EMPHATIC_SOFT}" && git describe --exact-match --tags)}
 [ -z ${TAG} ] && { echo "Error: unable to determine tag"; exit 1; }
 
 # Input locations (environment, as above): RAW_DIR = raw DAQ files, SSD_DIR = merged SSD files (Run<RUN>_<SUBRUN>.dat);
-# "{RUN}" in either is replaced by the run number (per-run folders). Phase 1c has no default SSD_DIR: the merge to use must be given.
+# "{RUN}" in either is replaced by the run number (per-run folders). SSD_DIR default: the fixed merge of prod7.04 (both phases).
 RUN=${1}
 case ${RUN} in
 	[0-9][0-9][0-9])
@@ -23,12 +23,12 @@ case ${RUN} in
 	1[0-9][0-9][0-9])
 		SUBRUN=${2}
 		DATA_DIR=${RAW_DIR:-/exp/emph/data/raw/June2022/OutputData}
-		[ -z "${SSD_DIR}" ] && SSD_DIR='/exp/emph/data/production/prod5/ssdMerged/{RUN}'
+		[ -z "${SSD_DIR}" ] && SSD_DIR='/exp/emph/data/production/prod7.04/ssdMerged/{RUN}'
 		;;
 	2[0-9][0-9][0-9])
 		SUBRUN=$(printf "%04.f" ${2})
 		DATA_DIR=${RAW_DIR:-/exp/emph/data/raw/Mar2023/OutputData}
-		[ -z "${SSD_DIR}" ] && { echo "Error: set SSD_DIR to the merged SSD files of run ${RUN} (Run<RUN>_<SUBRUN>.dat; {RUN} = run number)"; exit 1; }
+		[ -z "${SSD_DIR}" ] && SSD_DIR='/exp/emph/data/production/prod7.04/ssdMerged/{RUN}'
 		;;
 esac
 DATA_DIR=$(echo "${DATA_DIR}" | sed "s|{RUN}|${RUN}|g")
